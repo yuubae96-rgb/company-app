@@ -46,7 +46,7 @@ frame.addEventListener('load',()=>{
 
   if(!d.getElementById('videoFormat')){
     const fmt=d.createElement('div');
-    fmt.innerHTML='<label style="display:block;font-size:12px;font-weight:800;color:#6d7788;margin:10px 0 6px">動画形式</label><select id="videoFormat" style="width:100%;border:1px solid #dce1e8;border-radius:11px;padding:11px;font-size:16px;background:#fff;color:#172033"><option value="16:11" selected>横動画（16:11・字幕専用帯・おすすめ）</option><option value="16:10">横動画（16:10・字幕専用帯）</option><option value="16:9">横動画（YouTube通常・16:9）</option><option value="9:16">縦動画（YouTubeショート・9:16）</option></select><div id="formatHint" style="font-size:12px;color:#6d7788;margin-top:5px">ショートを選ぶとAI画像も9:16の縦構図で生成します。</div>';
+    fmt.innerHTML='<label style="display:block;font-size:12px;font-weight:800;color:#6d7788;margin:10px 0 6px">動画形式</label><select id="videoFormat" style="width:100%;border:1px solid #dce1e8;border-radius:11px;padding:11px;font-size:16px;background:#fff;color:#172033"><option value="16:10" selected>横動画（16:10・字幕専用帯・おすすめ）</option><option value="16:11">横動画（16:11・字幕専用帯）</option><option value="16:9">横動画（YouTube通常・16:9）</option><option value="9:16">縦動画（YouTubeショート・9:16）</option></select><div id="formatHint" style="font-size:12px;color:#6d7788;margin-top:5px">ショートを選ぶとAI画像も9:16の縦構図で生成します。</div>';
     const ref=d.getElementById('referenceUrls');
     (ref?.parentElement||topic).insertAdjacentElement('afterend',fmt);
   }
