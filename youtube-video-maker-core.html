@@ -235,10 +235,7 @@ document.addEventListener('click',e=>{
 function normalizeSpeechText(text){
   return String(text||'')
     .replace(/・/g,'')
-    .replace(/[「『]/g,'、')
-    .replace(/[」』](?=\s*$)/g,'。')
-    .replace(/[」』](?=(?:という|と話|と述|と呼|を|に|の|は|が|へ|も|で))/g,'')
-    .replace(/[」』]/g,'、')
+    .replace(/[「」『』]/g,'')
     .replace(/([。！？!?])\s*、+/g,'$1')
     .replace(/、+\s*([。！？!?])/g,'$1')
     .replace(/、(?:\s*、)+/g,'、')
