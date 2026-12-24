@@ -47,14 +47,13 @@ def run(cmd):
 def render(job,root,progress=lambda n:None):
     m=job['manifest'];w,h=m['width'],m['height'];parts=[]
     for i,s in enumerate(m['scenes']):
-        folder=root/str(i);folder.mkdir();duration=float(s['duration'])+(float(m.get('endingHold',0)) if i==len(m['scenes'])-1 else 0)
-        boundaries={0.,duration};caps=s.get('captions',[])
-        for c in caps:boundaries.add(min(duration,max(0.,float(c['start']))));boundaries.add(min(duration,max(0.,float(c['end']))))
+        folder=root/str(i);folder.mkdir();speech=float(s['duration']);duration=speech+(float(m.get('endingHold',0)) if i==len(m['scenes'])-1 else 0)
+        boundaries={0.,speech};caps=s.get('captions',[])
+        for c in caps:boundaries.add(min(speech,max(0.,float(c['start']))));boundaries.add(min(speech,max(0.,float(c['end']))))
         points=sorted(boundaries);entries=[]
         for j,(a,b) in enumerate(zip(points,points[1:])):
             if b-a<.001:continue
             caption=next((c['text'] for c in caps if c['start']<=a+.0001<c['end']),'')
-            if a>=s['duration'] and caps:caption=caps[-1]['text']
             path=folder/('c'+str(j)+'.png');overlay(path,m,s,caption);entries.extend(["file '"+str(path)+"'",'duration '+str(b-a)])
         entries.append(entries[-2]);caplist=folder/'captions.txt';caplist.write_text('\n'.join(entries)+'\n')
         media=root/('media-'+str(i));audio=root/('audio-'+str(i));out=folder/'scene.mp4'
@@ -62,8 +61,15 @@ def render(job,root,progress=lambda n:None):
         cmd+=['-stream_loop','-1'] if s.get('mediaType')=='video' else ['-loop','1']
         cmd+=['-i',str(media),'-i',str(audio),'-f','concat','-safe','0','-i',str(caplist)]
         scale=f'scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30'
-        if m.get('motion')=='gentle' and s.get('mediaType')!='video':scale+=f",zoompan=z='1.025+0.085*on/{max(1,round(duration*30))}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps=30"
-        filt=f'[0:v]{scale}[base];[2:v]fps=30,format=rgba[cap];[base][cap]overlay=0:0:eof_action=repeat:format=auto,format=yuv420p[v];[1:a]apad,aresample=48000[a]'
+        if m.get('motion')=='gentle' and s.get('mediaType')!='video':scale+=f",zoompan=z='1.025+0.085*on/{max(1,round(speech*30))}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={w}x{h}:fps=30"
+        # Freeze the underlying frame and disable all text during the silent tail.
+        gate=audio_trim=''
+        if duration>speech:
+            frames=max(1,round(speech*30))
+            scale+=f',trim=end_frame={frames},tpad=stop_mode=clone:stop=-1'
+            audio_trim=f'atrim=duration={speech},'
+            gate=f":enable='lt(n,{frames})'"
+        filt=f'[0:v]{scale}[base];[2:v]fps=30,format=rgba[cap];[base][cap]overlay=0:0:eof_action=repeat:format=auto{gate},format=yuv420p[v];[1:a]{audio_trim}apad,aresample=48000[a]'
         cmd+=['-filter_complex_threads','1','-filter_complex',filt,'-map','[v]','-map','[a]','-t',str(duration),'-c:v','libx264','-preset','veryfast','-crf','20','-threads','2','-c:a','aac','-b:a','192k','-ac','2','-r','30','-movflags','+faststart',str(out)]
         run(cmd);parts.append(out);progress(round((i+1)/len(m['scenes'])*90))
     cat=root/'scenes.txt';cat.write_text('\n'.join("file '"+str(p)+"'" for p in parts)+'\n');out=root/'video.mp4'
