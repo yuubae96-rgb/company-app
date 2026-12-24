@@ -8,7 +8,7 @@
 <style>html,body{margin:0;width:100%;height:100%;background:#f2f4f7;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0;background:#f2f4f7}</style>
 </head>
 <body>
-<iframe id="app" src="youtube-video-maker-core.html?v=20261217-natural-quotes" allow="microphone;camera"></iframe>
+<iframe id="app" src="youtube-video-maker-core.html?v=20261225-clean-ending" allow="microphone;camera"></iframe>
 <script>
 const frame=document.getElementById('app');
 let lastExportUrl='',exportCancelled=false,currentAudio=null,currentRecorder=null,currentStream=null,currentAudioCtx=null;
@@ -219,7 +219,7 @@ frame.addEventListener('load',()=>{
         // Keep actual silence flowing through the audio encoder after the final word.
         // Safari can otherwise omit its buffered final AAC samples when recording stops.
         const finalScene=i===list.length-1;
-        const tailSeconds=finalScene?Math.max(1,w.endingHoldSeconds()):0;
+        const tailSeconds=finalScene?w.endingHoldSeconds():0;
         let recordingBuffer=buffer;
         if(finalScene){
           recordingBuffer=audioCtx.createBuffer(buffer.numberOfChannels,buffer.length+Math.ceil(tailSeconds*buffer.sampleRate),buffer.sampleRate);
@@ -228,23 +228,24 @@ frame.addEventListener('load',()=>{
         const source=audioCtx.createBufferSource();source.buffer=recordingBuffer;source.connect(dest);
         await exportTimeout(audioCtx.resume(),10000,'音声の再生開始');const start=audioCtx.currentTime+.05,endAudio=start+recordingBuffer.duration;
         let ended=false;source.onended=()=>ended=true;currentAudio={pause(){try{source.stop()}catch(_){}}};source.start(start);if(s.video){img.currentTime=0;await exportTimeout(img.play(),15000,'映像の再生開始')}
-        const drain=Math.max(1,(audioCtx.baseLatency||0)+(audioCtx.outputLatency||0)+.25);
+        const drain=finalScene&&tailSeconds>0?0:Math.max(1,(audioCtx.baseLatency||0)+(audioCtx.outputLatency||0)+.25);
         let lastClock=audioCtx.currentTime,lastAdvance=Date.now();
         while((!ended||audioCtx.currentTime<endAudio+drain)&&!exportCancelled){
           if(recorderError)throw recorderError;if(rec.state==='inactive')throw Error('動画の記録が途中で停止しました');if(audioCtx.currentTime>lastClock){lastClock=audioCtx.currentTime;lastAdvance=Date.now()}else if(Date.now()-lastAdvance>15000)throw Error('音声処理が停止しました。画面を開いたまま再試行してください。');
           const elapsed=Math.max(0,Math.min(buffer.duration,audioCtx.currentTime-start));
-          if(finalScene&&audioCtx.currentTime>=start+buffer.duration)status.textContent='最後の余韻を追加中…';
-          if(s.video&&Math.abs(img.currentTime-elapsed)>.15&&elapsed<img.duration-.05)img.currentTime=elapsed;
-          const subtitle=w.subtitleAt(s.text,elapsed,buffer.duration,s.alignment||[]);
+          const holding=finalScene&&elapsed>=buffer.duration;
+          if(holding){status.textContent='最後の余韻を追加中…';if(s.video&&!img.paused)img.pause();}
+          if(!holding&&s.video&&Math.abs(img.currentTime-elapsed)>.15&&elapsed<img.duration-.05)img.currentTime=elapsed;
+          const subtitle=holding?"":w.subtitleAt(s.text,elapsed,buffer.duration,s.alignment||[]);
           if(hasBand){
             ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);
             const iw=img.videoWidth||img.naturalWidth||img.width,ih=img.videoHeight||img.naturalHeight||img.height;
             if(iw&&ih){const scale=Math.min(width/iw,imageHeight/ih);ctx.drawImage(img,(width-iw*scale)/2,(imageHeight-ih*scale)/2,iw*scale,ih*scale);}
-            w.drawVideoTitle(ctx,s.title,width,imageHeight);
+            if(!holding)w.drawVideoTitle(ctx,s.title,width,imageHeight);
             const lines=String(subtitle||'').split('\n').filter(Boolean).slice(0,2),band=height-imageHeight;
             if(lines.length){let font=Math.min(width*(bandRatio===10?.021:.0255),band/(lines.length*1.2+.3));ctx.save();ctx.font='900 '+font+'px sans-serif';const widest=Math.max(...lines.map(line=>ctx.measureText(line).width));if(widest>width*.9)font*=width*.9/widest;ctx.font='900 '+font+'px sans-serif';ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';for(let j=0;j<lines.length;j++)ctx.fillText(lines[j],width/2,imageHeight+band/2+(j-(lines.length-1)/2)*font*1.2);ctx.restore();}
           }else{
-            if(s.video)ctx.drawImage(img,0,0,width,height);else w.drawCover(ctx,img,width,height,elapsed,buffer.duration,i);w.drawVideoTitle(ctx,s.title,width,height);w.drawVideoSubtitle(ctx,subtitle,width,height);
+            if(s.video)ctx.drawImage(img,0,0,width,height);else w.drawCover(ctx,img,width,height,elapsed,buffer.duration,i);if(!holding){w.drawVideoTitle(ctx,s.title,width,height);w.drawVideoSubtitle(ctx,subtitle,width,height);}
           }
           bar.style.width=`${((i+elapsed/buffer.duration)/list.length)*100}%`;
           await new Promise(r=>setTimeout(r,33));
