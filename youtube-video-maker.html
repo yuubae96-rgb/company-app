@@ -104,12 +104,12 @@ frame.addEventListener('load',()=>{
       await w.buildCharacterStory();
       w.updateExportReadiness?.();
       animateButton.textContent='4/4 完成動画を書き出し中…';
-      const exportButton=d.getElementById('exportVideo');
+      const exportButton=d.getElementById('localExportVideo');
       if(!exportButton||exportButton.disabled)throw Error('動画を書き出す準備が整いませんでした。');
       const completed=await exportButton.onclick();
-      if(!completed)throw Error(d.getElementById('exportStatus')?.textContent||'動画の書き出しが完了しませんでした。');
+      if(!completed)throw Error(d.getElementById('localExportStatus')?.textContent||'動画の書き出しが完了しませんでした。');
       status.textContent='動画が完成しました。下の完成動画を確認し、保存ボタンから端末に保存できます。';
-      d.getElementById('completedVideo')?.scrollIntoView({behavior:'smooth',block:'center'});
+      d.getElementById('localCompletedVideo')?.scrollIntoView({behavior:'smooth',block:'center'});
     }catch(e){status.textContent='アニメ動画の自動作成を停止しました：'+e.message}
     finally{animateBusy=false;animateButton.disabled=false;animateButton.textContent='🌸 全体をAIアニメーション化'}
   });
@@ -187,31 +187,60 @@ frame.addEventListener('load',()=>{
   const result=d.getElementById('result');if(result){new MutationObserver(installSceneReferenceButtons).observe(result,{childList:true,subtree:true});installSceneReferenceButtons()}
 
   window.installBlenderScenes?.(w);
-  const btn=d.getElementById('exportVideo');
-  if(!btn)return;
-  let cancel=d.getElementById('cancelExportVideo');
-  if(!cancel){cancel=d.createElement('button');cancel.id='cancelExportVideo';cancel.type='button';cancel.className='primary';cancel.textContent='■ 書き出しを停止';cancel.style.cssText='display:none;margin-top:8px;background:#8f1d24;color:#fff';btn.insertAdjacentElement('afterend',cancel)}
-  cancel.onclick=()=>{exportCancelled=true;const status=d.getElementById('exportStatus');if(status)status.textContent='書き出しを停止しています…';try{if(currentAudio){currentAudio.pause();currentAudio.currentTime=0}}catch(_){}};
+  const server=d.getElementById('exportVideo');
+  if(!server||d.getElementById('localExportVideo'))return;
+  const panel=d.createElement('section');
+  panel.style.cssText='margin:14px 0;padding:14px 0;border-bottom:1px solid #ccd4df';
+  panel.innerHTML=`
+    <button type="button" class="primary" id="localExportVideo" style="background:#086858;width:100%">iPhone本体で書き出す</button>
+    <div style="font-size:13px;line-height:1.65;margin:8px 0;color:#40516a">この端末で動画を作ります。完成まで画面を開いたままにしてください。サーバーの受付はそのまま残ります。</div>
+    <button type="button" id="localCancelExport" class="primary" style="display:none;background:#8f1d24">本体の書き出しを停止</button>
+    <div class="status" role="status" id="localExportStatus"></div>
+    <div class="progress"><div class="bar" id="localExportBar" style="background:#086858;width:0%"></div></div>
+    <a class="download" id="localDownloadVideo" style="display:none"></a>`;
+  server.before(panel);
+  const btn=d.getElementById('localExportVideo'),cancel=d.getElementById('localCancelExport');
+  const status=d.getElementById('localExportStatus'),bar=d.getElementById('localExportBar'),dl=d.getElementById('localDownloadVideo');
+  if(!/iPhone|iPod/.test(w.navigator.userAgent))btn.textContent='この端末で書き出す';
+  cancel.onclick=()=>{
+    exportCancelled=true;
+    status.textContent='本体の書き出しを停止しています…';
+    currentAudio?.pause();
+  };
   const exportTimeout=(promise,ms,label)=>{let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(label+'がタイムアウトしました。再試行してください。')),ms)})]).finally(()=>clearTimeout(timer))};
   btn.onclick=async()=>{
-    const status=d.getElementById('exportStatus'),bar=d.getElementById('exportBar'),dl=d.getElementById('downloadVideo');
-    try{if(typeof w.ensureVideoSubtitleSync!=='function')throw Error('字幕同期機能を読み込めませんでした。ページを再読込してください');status.textContent='字幕同期を確認中…';await exportTimeout(w.ensureVideoSubtitleSync(),120000,'字幕同期')}catch(e){status.textContent='字幕同期が完了していません：'+e.message;return}
-    const list=w.getScenesReady?.()||[];
-    if(!list.length||list.some(s=>!s.image||!s.audio)){status.textContent='全シーンのAI画像とAIナレーションを先に作成してください。';return}
-    if(!w.MediaRecorder){status.textContent='このブラウザは動画書き出しに対応していません。';return}
+    if(btn.disabled)return;
+    let list=w.getScenesReady?.()||[];
+    if(!list.length||list.some(s=>(!s.image&&!s.video)||!s.audio)){status.textContent='全シーンの画像と音声をそろえてください。';return}
+    const AudioCtx=w.AudioContext||w.webkitAudioContext;
+    if(!w.MediaRecorder||!AudioCtx){status.textContent='このブラウザでは本体での書き出しができません。サーバー書き出しをご利用ください。';return}
+    let rec=null,stream=null,audioCtx=null,lock=null;
+    btn.disabled=true;exportCancelled=false;cancel.style.display='block';
+    try{
+      audioCtx=new AudioCtx();currentAudioCtx=audioCtx;
+      const resumed=audioCtx.resume();
+      status.textContent='本体で書き出す準備中…';
+      await exportTimeout(resumed,10000,'音声の準備');
+      if(w.navigator.wakeLock)w.navigator.wakeLock.request('screen').then(handle=>{
+        if(currentAudioCtx===audioCtx)lock=handle;else handle.release().catch(()=>{});
+      }).catch(()=>{});
+      if(w.ensureVideoSubtitleSync)await exportTimeout(w.ensureVideoSubtitleSync(),120000,'字幕同期');
+      if(exportCancelled)throw Error('停止');
+      list=w.getScenesReady();
+      const previous=d.getElementById('localCompletedVideo');
+      if(previous){previous.pause();previous.style.display='none';previous.removeAttribute('src');previous.load()}
     w.stopPreview?.();d.querySelectorAll('audio,video').forEach(media=>media.pause());
     btn.dataset.exportBusy='1';btn.disabled=true;cancel.style.display='block';exportCancelled=false;dl.style.display='none';bar.style.width='0%';status.textContent=getAspect()==='9:16'?'YouTubeショートを1080×1920で書き出し準備中…':'iPhoneで見やすい動画形式で書き出し準備中…';
     if(lastExportUrl){URL.revokeObjectURL(lastExportUrl);lastExportUrl=''}
-    let rec=null,stream=null,audioCtx=null;
-    try{
+
       let width,height;if(getAspect()==='9:16'){width=1080;height=1920}else{[width,height]=d.getElementById('exportSize').value.split('x').map(Number)}
       const bandRatio=getBandRatio(),imageHeight=height,hasBand=getAspect()!=='9:16'&&bandRatio>9;if(hasBand)height=Math.round(width*bandRatio/16);
       const canvas=d.createElement('canvas');canvas.width=width;canvas.height=height;
       const ctx=canvas.getContext('2d');if(!ctx||typeof canvas.captureStream!=='function')throw Error('このブラウザでは映像の記録ができません。');stream=canvas.captureStream(30);currentStream=stream;
-      const AudioCtx=w.AudioContext||w.webkitAudioContext;audioCtx=new AudioCtx();currentAudioCtx=audioCtx;const dest=audioCtx.createMediaStreamDestination();dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+      const dest=audioCtx.createMediaStreamDestination();dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
       const candidates=['video/mp4;codecs="avc1.42E01E,mp4a.40.2"','video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
       let mime='';let initError;for(const type of [...candidates,'']){try{if(type&&!w.MediaRecorder.isTypeSupported(type))continue;rec=new w.MediaRecorder(stream,{...(type?{mimeType:type}:{}),videoBitsPerSecond:getAspect()==='9:16'?8000000:(width>=1920?9000000:5000000)});mime=type;break}catch(e){initError=e}}if(!rec)throw initError||Error('対応する動画形式がありません');currentRecorder=rec;const chunks=[];
-      rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};let recorderError=null;rec.addEventListener('error',e=>{recorderError=e.error||new Error('動画の記録中にエラーが発生しました。')});const stopped=new Promise(res=>rec.addEventListener('stop',res,{once:true}));rec.start(1000);
+      rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};let recorderError=null,started=false;rec.addEventListener('error',e=>{recorderError=e.error||new Error('動画の記録中にエラーが発生しました。')});const stopped=new Promise(res=>rec.addEventListener('stop',res,{once:true}));
       for(let i=0;i<list.length&&!exportCancelled;i++){
         status.textContent=`シーン ${i+1}/${list.length} を書き出し中…`;const s=list[i],img=await exportTimeout(s.video?w.loadMapSceneVideo(s.video):w.loadImage(s.image),45000,'映像の読み込み');if(exportCancelled)break;
         // Schedule the complete decoded narration on the recording audio clock.
@@ -228,7 +257,7 @@ frame.addEventListener('load',()=>{
           for(let channel=0;channel<buffer.numberOfChannels;channel++)recordingBuffer.getChannelData(channel).set(buffer.getChannelData(channel));
         }
         const source=audioCtx.createBufferSource();source.buffer=recordingBuffer;source.connect(dest);
-        await exportTimeout(audioCtx.resume(),10000,'音声の再生開始');const start=audioCtx.currentTime+.05,endAudio=start+recordingBuffer.duration;
+        await exportTimeout(audioCtx.resume(),10000,'音声の再生開始');if(i===0){rec.start(1000);started=true}const start=audioCtx.currentTime+.05,endAudio=start+recordingBuffer.duration;
         let ended=false;source.onended=()=>ended=true;currentAudio={pause(){try{source.stop()}catch(_){}}};source.start(start);if(s.video){img.currentTime=0;await exportTimeout(img.play(),15000,'映像の再生開始')}
         const drain=finalScene&&tailSeconds>0?0:Math.max(1,(audioCtx.baseLatency||0)+(audioCtx.outputLatency||0)+.25);
         let lastClock=audioCtx.currentTime,lastAdvance=Date.now();
@@ -257,21 +286,21 @@ frame.addEventListener('load',()=>{
           bar.style.width=`${((i+elapsed/buffer.duration)/list.length)*100}%`;
           await new Promise(r=>setTimeout(r,33));
         }
-        if(exportCancelled)currentAudio.pause();currentAudio=null;
+        if(exportCancelled)currentAudio?.pause();currentAudio=null;
         source.disconnect();if(s.video){img.pause();img.src=""}
       }
       // stop() delivers the final dataavailable event before its stop event.
       // Waiting for requestData() first can stall Safari MP4 finalization.
       if(!exportCancelled)status.textContent='動画を保存できる形式に仕上げています…';
       if(rec.state!=='inactive')rec.stop();
-      await exportTimeout(stopped,30000,'動画の最終保存処理');
+      if(started)await exportTimeout(stopped,30000,'動画の最終保存処理');
       if(recorderError)throw recorderError;
       if(exportCancelled){chunks.length=0;bar.style.width='0%';status.textContent='動画の書き出しを停止しました。修正後にもう一度書き出せます。';return}
-      const actualType=rec.mimeType||mime||'video/webm',isMp4=/mp4/i.test(actualType),ext=isMp4?'mp4':'webm';const blob=new Blob(chunks,{type:actualType});if(!blob.size)throw new Error('動画データを取得できませんでした。');lastExportUrl=URL.createObjectURL(blob);
+      const actualType=chunks[0]?.type||rec.mimeType||mime||'video/webm',isMp4=/mp4/i.test(actualType),ext=isMp4?'mp4':'webm';const blob=new Blob(chunks,{type:actualType});if(!blob.size)throw new Error('動画データを取得できませんでした。');lastExportUrl=URL.createObjectURL(blob);
       dl.href=lastExportUrl;dl.download=`${(d.getElementById('topic').value||'youtube-video').replace(/[\\/:*?"<>|]/g,'_')}${getAspect()==='9:16'?'-short':''}.${ext}`;dl.style.display='block';dl.textContent=`完成した${getAspect()==='9:16'?'ショート':'動画'}を保存（${isMp4?'MP4':'WebM'}・${(blob.size/1024/1024).toFixed(1)}MB）`;
-      let player=d.getElementById('completedVideo');if(!player){player=d.createElement('video');player.id='completedVideo';player.controls=true;player.playsInline=true;player.style.cssText='display:block;width:100%;margin-top:12px;border-radius:12px;background:#000';dl.parentElement.appendChild(player)}player.src=lastExportUrl;player.style.display='block';bar.style.width='100%';status.textContent='動画が完成しました。';return true;
+      let player=d.getElementById('localCompletedVideo');if(!player){player=d.createElement('video');player.id='localCompletedVideo';player.controls=true;player.playsInline=true;player.style.cssText='display:block;width:100%;margin-top:12px;border-radius:12px;background:#000';panel.appendChild(player)}player.src=lastExportUrl;player.style.display='block';bar.style.width='100%';status.textContent='動画が完成しました。';return true;
     }catch(e){status.textContent=exportCancelled?'動画の書き出しを停止しました。修正後にもう一度書き出せます。':'書き出しエラー: '+e.message}
-    finally{try{if(rec&&rec.state!=='inactive')rec.stop()}catch(_){}try{if(currentAudio){currentAudio.pause();currentAudio.currentTime=0}}catch(_){}currentAudio=null;currentRecorder=null;currentStream=null;currentAudioCtx=null;if(stream)stream.getTracks().forEach(t=>t.stop());if(audioCtx&&audioCtx.state!=='closed')try{await audioCtx.close()}catch(_){}delete btn.dataset.exportBusy;w.updateExportReadiness?.();cancel.style.display='none'}
+    finally{try{if(rec&&rec.state!=='inactive')rec.stop()}catch(_){}try{if(currentAudio){currentAudio.pause();currentAudio.currentTime=0}}catch(_){}currentAudio=null;currentRecorder=null;currentStream=null;currentAudioCtx=null;if(stream)stream.getTracks().forEach(t=>t.stop());if(audioCtx&&audioCtx.state!=='closed')try{await audioCtx.close()}catch(_){}lock?.release().catch(()=>{});delete btn.dataset.exportBusy;btn.disabled=false;cancel.style.display='none'}
   };
 });
 </script>
